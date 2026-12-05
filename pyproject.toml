@@ -13,10 +13,12 @@ dependencies = [
     "astroquery",
     "langgraph",
     "lightkurve",
+    "matplotlib",
     "numpy",
     "plotly",
     "pydantic>=2",
     "pydantic-settings>=2",
+    "requests",
     "scikit-learn",
     "scipy",
     "streamlit",
@@ -24,6 +26,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest"]
+notebook = ["ipykernel"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
