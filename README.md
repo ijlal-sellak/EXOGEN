@@ -6,7 +6,7 @@ EXOGEN is a Python project for investigating exoplanet candidates using public N
 
 Phase 2 retrieves single-sector TESS light curves from public MAST, preserves their FITS time reference and provenance, and produces cleaned photometry, a quality report, and six diagnostic figures. The installable package, runtime settings, logging, and Phase 1 smoke tests remain in place.
 
-Phase 3 performs a blind weighted Box Least Squares search, estimates transit parameters and local timing uncertainty, and compares the fitted period with a post-fit NASA Exoplanet Archive lookup. Future phases will add false-positive vetting, LangGraph orchestration, and a Streamlit dashboard.
+Phase 3 performs a blind weighted Box Least Squares search, estimates transit parameters and local timing uncertainty, and compares the fitted period with a post-fit NASA Exoplanet Archive lookup. Phase 4 evaluates competing explanations for the observed dips with seven callable photometric diagnostics. Future phases will add LangGraph orchestration and a Streamlit dashboard.
 
 ## Setup on Windows
 
@@ -48,6 +48,14 @@ The baseline may attenuate broad signals and its uncertainty is excluded from th
 ```
 
 The sector 2 benchmark recovered a period of **0.9414585238 days**, with a **95% local bootstrap interval of 0.9414493717–0.9414687092 days**. The post-fit catalog comparison differed by **0.544 seconds**. Results are written to `reports/detection/` and figures to `reports/figures/detection/`. The detection score ranks trial fits and does not establish a discovery probability. See the [detection engine documentation](docs/transit_detection_engine.md) for inputs, configuration, validation and scientific limitations. The [detection notebook](notebooks/02_exoplanet_transit_detection.ipynb) uses the same processing functions.
+
+### Scientific verification
+
+```powershell
+.\.venv\Scripts\python.exe -m exogen.verification.pipeline --target "WASP-18" --input data/processed/tic100100827_sector02.csv --detection reports/detection/wasp18_detection.json
+```
+
+The local run checks input provenance, then compares odd/even events, scans for secondary dips, measures event consistency, searches off-eclipse variability, ranks harmonics, estimates correlated noise, and refits controlled perturbations. It produces a hypothesis matrix and qualitative disposition. Reports and figures are written to `reports/verification/` and `reports/figures/verification/`. The [verification documentation](docs/scientific_verification.md) and [notebook](notebooks/03_scientific_verification.ipynb) explain the methods and follow-up evidence needed for confirmation.
 
 ## Repository layout
 
