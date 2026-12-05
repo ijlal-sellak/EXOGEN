@@ -1,0 +1,26 @@
+.venv/
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+.ipynb_checkpoints/
+data/raw/
+data/processed/
+*.fits
+*.log
+*.egg-info/
+
+# Local configuration and build outputs
+.env.*
+!.env.example
+.coverage
+htmlcov/
+build/
+dist/
+
+# Local scientific and reporting outputs
+data/cache/
+models/*
+!models/.gitkeep
+reports/*
+!reports/.gitkeep

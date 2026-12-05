@@ -1,0 +1,2 @@
+# Install the editable project and its development dependencies.
+-e .[dev]
