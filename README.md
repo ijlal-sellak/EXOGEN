@@ -6,7 +6,7 @@ EXOGEN is a Python project for investigating exoplanet candidates using public N
 
 Phase 2 retrieves single-sector TESS light curves from public MAST, preserves their FITS time reference and provenance, and produces cleaned photometry, a quality report, and six diagnostic figures. The installable package, runtime settings, logging, and Phase 1 smoke tests remain in place.
 
-Future phases will add Box Least Squares transit searches, transit parameter and uncertainty estimation, false-positive vetting, LangGraph orchestration, and a Streamlit dashboard.
+Phase 3 performs a blind weighted Box Least Squares search, estimates transit parameters and local timing uncertainty, and compares the fitted period with a post-fit NASA Exoplanet Archive lookup. Future phases will add false-positive vetting, LangGraph orchestration, and a Streamlit dashboard.
 
 ## Setup on Windows
 
@@ -40,6 +40,14 @@ Lightkurve finds SPOC and TESS-SPOC products and Astroquery fetches the selected
 The workspace cache retains the original FITS file. The CSV in `data/processed/` preserves native time, and the JSON in `reports/` records the time reference, archive product, checksum, and processing rules. The diagnostic PNGs are in `reports/figures/`.
 
 The baseline may attenuate broad signals and its uncertainty is excluded from the exported errors. See the [pipeline documentation](docs/astronomical_data_pipeline.md) for quality rules, time conventions, opt-in archive testing, and the notebook setup. The [benchmark notebook](notebooks/01_astronomical_data_acquisition.ipynb) uses the same Python modules.
+
+### Blind transit search
+
+```powershell
+.\.venv\Scripts\python.exe -m exogen.astronomy.transit_detection --target "WASP-18" --input data/processed/tic100100827_sector02.csv
+```
+
+The sector 2 benchmark recovered a period of **0.9414585238 days**, with a **95% local bootstrap interval of 0.9414493717–0.9414687092 days**. The post-fit catalog comparison differed by **0.544 seconds**. Results are written to `reports/detection/` and figures to `reports/figures/detection/`. The detection score ranks trial fits and does not establish a discovery probability. See the [detection engine documentation](docs/transit_detection_engine.md) for inputs, configuration, validation and scientific limitations. The [detection notebook](notebooks/02_exoplanet_transit_detection.ipynb) uses the same processing functions.
 
 ## Repository layout
 
