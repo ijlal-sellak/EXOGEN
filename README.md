@@ -6,7 +6,7 @@ EXOGEN is a Python project for investigating exoplanet candidates using public N
 
 Phase 2 retrieves single-sector TESS light curves from public MAST, preserves their FITS time reference and provenance, and produces cleaned photometry, a quality report, and six diagnostic figures. The installable package, runtime settings, logging, and Phase 1 smoke tests remain in place.
 
-Phase 3 performs a blind weighted Box Least Squares search, estimates transit parameters and local timing uncertainty, and compares the fitted period with a post-fit NASA Exoplanet Archive lookup. Phase 4 evaluates competing explanations for the observed dips with seven callable photometric diagnostics. Future phases will add LangGraph orchestration and a Streamlit dashboard.
+Phase 3 performs a blind weighted Box Least Squares search and estimates local timing uncertainty. Phase 4 evaluates competing explanations with seven callable photometric diagnostics. Phase 5 adds adaptive investigation with LangGraph, local research memory, and optional Gemini or Ollama decision support. A Streamlit dashboard is planned.
 
 ## Setup on Windows
 
@@ -56,6 +56,14 @@ The sector 2 benchmark recovered a period of **0.9414585238 days**, with a **95%
 ```
 
 The local run checks input provenance, then compares odd/even events, scans for secondary dips, measures event consistency, searches off-eclipse variability, ranks harmonics, estimates correlated noise, and refits controlled perturbations. It produces a hypothesis matrix and qualitative disposition. Reports and figures are written to `reports/verification/` and `reports/figures/verification/`. The [verification documentation](docs/scientific_verification.md) and [notebook](notebooks/03_scientific_verification.ipynb) explain the methods and follow-up evidence needed for confirmation.
+
+### Autonomous investigation
+
+```powershell
+.\.venv\Scripts\python.exe -m exogen.agents.runner --provider deterministic --target "WASP-18" --objective "Investigate WASP-18 for planetary transit signals" --input data/processed/tic100100827_sector02.csv --detection reports/detection/wasp18_detection.json
+```
+
+The agent chooses and revises investigations from numerical evidence. It preserves the blind disposition before any catalog comparison. Reports, the decision trace, and SQLite checkpoints are saved in `reports/agent/`. Use `--inspect <research-id>` to inspect a session and `--resume <research-id>` to continue an interrupted one. See [agent architecture](docs/autonomous_agent_architecture.md) for provider configuration, budgets, fresh MAST acquisition, and limitations. The [agent notebook](notebooks/04_autonomous_ai_scientist.ipynb) runs the local deterministic workflow.
 
 ## Repository layout
 

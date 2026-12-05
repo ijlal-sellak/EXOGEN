@@ -27,6 +27,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest"]
 notebook = ["ipykernel"]
+gemini = ["google-genai"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
