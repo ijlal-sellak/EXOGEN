@@ -2,6 +2,7 @@
 
 import re
 
+from exogen.ml import MODEL_DIRECTORY
 from exogen.tools.registry import TOOLS
 from exogen.verification.registry import TOOLS as DIAGNOSTICS
 
@@ -20,6 +21,8 @@ TOPICS = {
 CORE = {"transit_consistency", "odd_even", "secondary_eclipse", "noise_analysis", "robustness", "harmonics"}
 CLAIM = re.compile(r"\b(confirm(?:ed|s|ation)?|discover(?:ed|y|s)?|validated planet)\b", re.I)
 NUMERAL = re.compile(r"(?<![\w])\d")
+ML_TOOL = "ml_candidate_assessment"
+ML_OBJECTIVE = re.compile(r"\b(ml|machine learning|classifier|classification model)\b", re.I)
 
 
 def objective_tools(state: ResearchState) -> list[str]:
@@ -82,11 +85,17 @@ def eligible(state: ResearchState) -> list[str]:
             return [tool] if tool not in state.executed_tools else []
     if state.detection_results is None:
         return []
+    ml_pending = ML_TOOL not in state.executed_tools and bool(ML_OBJECTIVE.search(state.user_objective))
     if sufficient(state):
+        if ml_pending:
+            return [ML_TOOL]
         return [] if "aggregate_evidence" in state.executed_tools else ["aggregate_evidence"]
     pending = [tool for tool in priority(state) if tool not in state.executed_tools]
     if pending:
         return pending
+    if ml_pending or (ML_TOOL not in state.executed_tools and state.provisional_assessment == "inconclusive"
+                      and (MODEL_DIRECTORY / "manifest.json").is_file()):
+        return [ML_TOOL]
     if state.verification_results and "aggregate_evidence" not in state.executed_tools:
         return ["aggregate_evidence"]
     return []
@@ -95,6 +104,8 @@ def eligible(state: ResearchState) -> list[str]:
 def fallback_plan(state: ResearchState) -> Plan:
     options = eligible(state)
     experiments = [*PREREQUISITES, *priority(state)] if not state.completed_experiments else options
+    if not state.completed_experiments and ML_OBJECTIVE.search(state.user_objective):
+        experiments.append(ML_TOOL)
     return Plan(focus="Check the supplied scientific objective against sector-specific evidence.",
                 hypotheses=["H1", "H2", "H3", "H4", "H5"], experiments=experiments,
                 missing=[f"Numerical result for {name}" for name in experiments[:10]],
@@ -104,7 +115,8 @@ def fallback_plan(state: ResearchState) -> Plan:
 def fallback_decision(state: ResearchState, tool: str) -> Decision:
     related = {"harmonics": ("odd_even", "detect_transits"), "robustness": ("noise_analysis", "transit_consistency"),
                "stellar_variability": ("secondary_eclipse",), "noise_analysis": ("secondary_eclipse",),
-               "acquire_additional_sector": ("transit_consistency",)}
+               "acquire_additional_sector": ("transit_consistency",),
+               ML_TOOL: ("detect_transits", "transit_consistency", "odd_even", "harmonics")}
     refs = [state.completed_experiments[k].evidence_id for k in related.get(tool, ("detect_transits",))
             if k in state.completed_experiments]
     if tool == "aggregate_evidence":
@@ -123,6 +135,7 @@ INSTRUCTIONS = (
     "published information. Do not assert confirmations or discoveries. Use empty arguments; "
     "all resources are pre-bound. Use tool names exactly as listed, without repeats. "
     "Keep prose free of numbers, including numbered target names: use 'the target' instead. "
+    "ML shares transit measurements with photometry; treat its results as complementary and honor abstention. "
     "Return short decision summaries, not private reasoning."
 )
 

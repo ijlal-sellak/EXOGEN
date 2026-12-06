@@ -177,6 +177,22 @@ def run_science(state: ResearchState, directory: Path, name: str) -> ToolResult:
     best = state.detection_results
     if best is None:
         raise ValueError("No screened candidate.")
+    if name == "ml_candidate_assessment":
+        try:
+            from exogen.ml.features import from_candidate
+            from exogen.ml.inference import compare_to_science, predict
+        except ImportError:
+            return ToolResult(status="insufficient_data",
+                              measurements={"status": "insufficient_ml_evidence", "abstained": True},
+                              interpretation="Optional ML dependencies are unavailable.")
+        mission = read(refs["quality"])["metadata"]["mission"]
+        prediction = predict(from_candidate(best, mission))
+        values = prediction.model_dump(mode="json", exclude={"limitations"})
+        values["scientific_comparison"] = compare_to_science(prediction, state.provisional_assessment)
+        return ToolResult(status="insufficient_data" if prediction.abstained else "ok", measurements=values,
+                          interpretation=(prediction.reasons[0] if prediction.reasons else
+                                          "Complementary assessment using shared photometric features."),
+                          limitations=list(prediction.limitations), units={"entropy_bits": "bits"})
     if name == "compare_published_reference":
         source = state.initial_files.get("source_detection")
         cached = Benchmark.model_validate(read(source)["benchmark"]) if source else None

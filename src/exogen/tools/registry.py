@@ -51,6 +51,8 @@ TOOLS = {
                 spec.failure_conditions) for name, spec in VERIFICATION_TOOLS.items()),
         _spec("aggregate_evidence", "Apply Phase 4 rules to completed numerical investigations.",
               ("detect_transits",), "Low", "Unavailable or unverified evidence."),
+        _spec("ml_candidate_assessment", "Check model-domain compatibility and compare optional ML evidence with photometry.",
+              ("detect_transits",), "Low", "Missing trusted model or unsupported measurement domain."),
         _spec("compare_published_reference", "Compare against the catalog only after blind freeze.",
               ("detect_transits",), "I/O, network if uncached", "Archive or benchmark unavailable."),
         _spec("acquire_additional_sector", "Test a separate TESS sector without joining photometry.",

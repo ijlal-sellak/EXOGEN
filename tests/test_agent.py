@@ -264,7 +264,7 @@ def test_benchmark_is_never_in_model_context(tmp_path):
 
 
 def test_registry_has_execution_inputs_and_output_contracts():
-    assert len(TOOLS) == 13
+    assert len(TOOLS) == 14
     assert all(tool.describe()["input_schema"]["additionalProperties"] is False and callable(tool.execute)
                for tool in TOOLS.values())
 

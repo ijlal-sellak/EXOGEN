@@ -133,7 +133,7 @@ class ResearchGraph:
         return "plan_research"
 
     def plan_research(self, state: ResearchState) -> str:
-        options = [*policy.PREREQUISITES, *policy.priority(state)]
+        options = policy.fallback_plan(state).experiments
         planned = self._ask(state, Plan, options, lambda plan: policy.validate_plan(plan, options, state.target))
         if state.stopping_reason:
             return "finalize_research"
