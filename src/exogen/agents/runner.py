@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+from typing import Callable
 from uuid import uuid4
 
 from pydantic import ValidationError
@@ -20,14 +21,16 @@ from .schemas import Budget, ResearchState
 
 def research_run(
     state: ResearchState, output: Path, memory: ResearchMemory, settings: Settings,
+    *, cancelled: Callable[[], bool] | None = None, emit: Callable[[str], None] | None = None,
 ) -> ResearchState:
     """Execute a committed session using its configured provider, without persisting credentials."""
     with memory.lease(state.research_id):
-        return _run_session(memory.load(state.research_id), output, memory, settings)
+        return _run_session(memory.load(state.research_id), output, memory, settings, cancelled, emit)
 
 
 def _run_session(
     state: ResearchState, output: Path, memory: ResearchMemory, settings: Settings,
+    cancelled: Callable[[], bool] | None = None, emit: Callable[[str], None] | None = None,
 ) -> ResearchState:
     if state.stopping_reason == "user_requested_stop" and not state.blind_frozen:
         state.stopping_reason = None
@@ -41,7 +44,7 @@ def _run_session(
                                        settings.ollama_base_url)
         except ProviderError as exc:
             print(f"[PLANNER] {exc}")
-    coordinator = ResearchGraph(directory, memory, provider)
+    coordinator = ResearchGraph(directory, memory, provider, emit=emit, cancelled=cancelled)
     try:
         return coordinator.run(state)
     except KeyboardInterrupt:

@@ -6,7 +6,9 @@ EXOGEN is a Python project for investigating exoplanet candidates using public N
 
 Phase 2 retrieves single-sector TESS light curves from public MAST, preserves their FITS time reference and provenance, and produces cleaned photometry, a quality report, and six diagnostic figures. The installable package, runtime settings, logging, and Phase 1 smoke tests remain in place.
 
-Phase 3 performs a blind weighted Box Least Squares search and estimates local timing uncertainty. Phase 4 evaluates competing explanations with seven callable photometric diagnostics. Phase 5 adds adaptive investigation with LangGraph, local research memory, and optional Gemini or Ollama decision support. A Streamlit dashboard is planned.
+Phase 3 performs a blind weighted Box Least Squares search and estimates local timing uncertainty. Phase 4 evaluates competing explanations with seven callable photometric diagnostics. Phase 5 adds adaptive investigation with LangGraph, local research memory, and optional Gemini or Ollama decision support.
+
+Phase 7 provides a local React and FastAPI observatory for archival sky exploration, live research, and inspection of scientific and ML artifacts. [Windows setup and observatory documentation](docs/scientific_dashboard.md)
 
 ## Setup on Windows
 

@@ -7,12 +7,12 @@ import numpy as np
 from exogen.astronomy.detection_models import Candidate, DetectionSeries
 
 from .models import Investigation, VerificationConfig, validate_candidate
-from .photometry import event_windows, measure_depth, outcome, weighted_mean
+from .photometry import Depth, event_windows, measure_depth, outcome
 
 
 def odd_even(series: DetectionSeries, candidate: Candidate, config: VerificationConfig,
              alternatives: tuple[Candidate, ...] = ()) -> Investigation:
-    """Compare inverse-variance means of local depths at even and odd event indices."""
+    """Compare event-level means of local depths at even and odd event indices."""
     started = perf_counter()
 
     def measure_trial(trial: Candidate) -> dict:
@@ -35,8 +35,12 @@ def odd_even(series: DetectionSeries, candidate: Candidate, config: Verification
                "effect_fraction": None, "alternating": False, "both_groups_dip": False}
         if min(map(len, groups)) < config.minimum_group_events:
             return row
-        even, odd = [weighted_mean(np.array([d.value for d in group]),
-                                   np.array([d.error for d in group])) for group in groups]
+        def summary(group):
+            values = np.array([d.value for d in group])
+            return Depth(float(values.mean()), max(float(values.std(ddof=1) / np.sqrt(len(group))),
+                                                   float(np.linalg.norm([d.error for d in group]) / len(group))))
+
+        even, odd = map(summary, groups)
         sigma = float(abs(even.value - odd.value) / np.hypot(even.error, odd.error))
         fraction = abs(even.value - odd.value) / max(abs(even.value), abs(odd.value), 1e-12)
         row.update(even_depth=even.value, odd_depth=odd.value, even_error=even.error,
@@ -64,7 +68,28 @@ def odd_even(series: DetectionSeries, candidate: Candidate, config: Verification
                    {"trials": rows}, interpretation, status,
                    ("Equal-depth binaries and blended systems can pass.",
                     "Alternation can also reflect an incorrect trial period."),
-                   "Formal weighted errors omit covariance between cadences and stellar trends.")
+                   "Group errors use the larger of propagated measurement error and event-to-event scatter.")
+
+
+def _shape(time, flux, error, duration: float, cadence: float) -> tuple[str, float, float]:
+    """Compare symmetric trapezoids while fitting width independently of the event box."""
+    exposure = time[:, None] + cadence * np.linspace(-.5, .5, 7)
+    ingress = np.array([0., .125, .25, .375, .5])
+    measured = flux / error
+    fits = []
+    for width in duration * np.array([.75, 1., 1.25, 1.5]):
+        radius = np.abs(exposure / width)
+        for fraction in ingress:
+            profile = (radius < .5) if fraction == 0 else np.clip((.5 - radius) / fraction, 0, 1)
+            design = np.column_stack((np.ones(time.size), -profile.mean(axis=1))) / error[:, None]
+            coeffs = np.linalg.lstsq(design, measured, rcond=None)[0]
+            fits.append((float(np.sum((measured - design @ coeffs) ** 2)), width, fraction))
+    flat = min(fit for fit in fits if fit[2] <= .25)
+    pointed = min(fit for fit in fits if fit[2] >= .375)
+    delta = pointed[0] - flat[0]
+    kind = "flat_bottom" if delta >= 9 else "pointed" if delta <= -9 else "unresolved"
+    _, width, fraction = min(flat, pointed)
+    return kind, float(width * fraction * 24), delta
 
 
 def transit_consistency(series: DetectionSeries, candidate: Candidate,
@@ -85,6 +110,7 @@ def transit_consistency(series: DetectionSeries, candidate: Candidate,
         row = {"index": index, "predicted_time": center, "observed_time": None,
                "timing_residual_minutes": None, "depth": None, "depth_error": None,
                "duration_hours": None, "shoulder_to_core_depth_ratio": None,
+               "shape": "unresolved", "symmetric_ingress_egress_hours": None, "shape_delta_chi2": None,
                "coverage": coverage, "in_transit_points": count,
                "valid_points": t.size, "state": "missing" if count == 0 else "partial"}
         baseline = abs(t) >= 1.0 * duration
@@ -115,12 +141,19 @@ def transit_consistency(series: DetectionSeries, candidate: Candidate,
                     row["shoulder_to_core_depth_ratio"] = shoulder.value / core.value
                 if not boundary:
                     row.update(observed_time=center + shift, timing_residual_minutes=shift * 1440)
+                    if width / cadence >= 8 and min(np.count_nonzero((t - shift < 0) & nominal),
+                                                    np.count_nonzero((t - shift > 0) & nominal)) >= 3:
+                        kind, ingress, delta = _shape(t - shift, flux, error, duration, cadence)
+                        row.update(shape=kind, symmetric_ingress_egress_hours=ingress, shape_delta_chi2=delta)
         rows.append(row)
     fit = [row for row in rows if row["state"] in ("fit", "boundary")]
     timing = np.array([row["timing_residual_minutes"] for row in fit if row["state"] == "fit"])
     depths = np.array([row["depth"] for row in fit])
     shapes = np.array([row["shoulder_to_core_depth_ratio"] for row in fit
                        if row["shoulder_to_core_depth_ratio"] is not None])
+    shape_counts = {key: sum(row["shape"] == key for row in fit) for key in ("flat_bottom", "pointed", "unresolved")}
+    shape_profile = next((key for key in ("flat_bottom", "pointed")
+                          if shape_counts[key] >= 3 and shape_counts[key] >= 2 * len(fit) / 3), "unresolved")
     median = float(np.median(depths)) if depths.size else None
     mad = float(1.4826 * np.median(abs(depths - median))) if depths.size else None
     supported_fraction = len(fit) / max(1, sum(row["state"] not in ("missing", "partial") for row in rows))
@@ -140,7 +173,7 @@ def transit_consistency(series: DetectionSeries, candidate: Candidate,
                     "timing_boundary": sum(r["state"] == "boundary" for r in rows),
                     "median_depth": median, "depth_mad": mad, "measured_dip_fraction": supported_fraction,
                     "timing_rms_minutes": float(np.sqrt(np.mean(timing**2))) if timing.size else None,
-                    "shape_events": shapes.size,
+                    "shape_events": shapes.size, "shape_profile": shape_profile, "shape_counts": shape_counts,
                     "shape_ratio_mad": float(1.4826 * np.median(abs(shapes - np.median(shapes))))
                     if shapes.size else None,
                     "duration_grid_counts": {str(factor): int(sum(
@@ -149,7 +182,7 @@ def transit_consistency(series: DetectionSeries, candidate: Candidate,
                    "Repeated local dips with comparable depths." if consistency else
                    "Event coverage or consistency does not establish repeated comparable dips.",
                    status, ("Boundary timing estimates are withheld.",
-                            "Shoulder-to-core depth ratios and box durations probe coarse shape differences only.",
+                            "Symmetric cadence-integrated ingress/egress templates probe coarse shape, not physical geometry.",
                             "Timing scatter is descriptive and cannot establish TTVs."),
                    "Depth errors are formal. Timing grid resolution is not a timing uncertainty.")
 

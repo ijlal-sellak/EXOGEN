@@ -12,7 +12,7 @@ from tempfile import NamedTemporaryFile
 from astropy.config.paths import set_temp_cache
 from astropy.io import fits
 from astroquery.exceptions import RemoteServiceError, ResolverError, TimeoutError as MastTimeout
-from astroquery.mast import Observations
+from astroquery.mast import Observations, Tesscut
 import numpy as np
 from requests.exceptions import RequestException
 
@@ -30,6 +30,14 @@ class AcquisitionError(RuntimeError):
     """An observation could not be retrieved or validated."""
 
 
+class MastUnavailable(AcquisitionError):
+    """MAST did not complete an observation query."""
+
+
+class SectorUnavailable(AcquisitionError):
+    """No supported product was found for the requested sector."""
+
+
 @dataclass(frozen=True)
 class TessProduct:
     sector: int
@@ -40,8 +48,14 @@ class TessProduct:
     uri: str
 
 
-def search_tess(target: str, cache_dir: Path) -> list[TessProduct]:
-    """List SPOC and TESS-SPOC light-curve products for a target."""
+@dataclass(frozen=True)
+class TessAvailability:
+    tic_id: int | None
+    sectors: tuple[int, ...]
+    products: tuple[TessProduct, ...]
+
+
+def _light_curves(target: str, cache_dir: Path, *, compatible_only: bool):
     target = target.strip()
     if not target:
         raise ValueError("Target must be a star name or TIC ID.")
@@ -56,24 +70,64 @@ def search_tess(target: str, cache_dir: Path) -> list[TessProduct]:
         with set_temp_cache(cache_dir):
             from lightkurve import search_lightcurve
 
-            result = search_lightcurve(target, mission="TESS", author=("SPOC", "TESS-SPOC"))
+            authors = {"author": ("SPOC", "TESS-SPOC")} if compatible_only else {}
+            result = search_lightcurve(target, mission="TESS", **authors)
     except ResolverError as exc:
         raise AcquisitionError(f"MAST could not resolve target {target!r}: {exc}") from exc
     except NETWORK_ERRORS as exc:
-        raise AcquisitionError(f"MAST search failed for {target!r}: {exc}") from exc
-    if not len(result):
-        raise AcquisitionError(f"No SPOC or TESS-SPOC products found for {target!r}.")
+        raise MastUnavailable(f"MAST search failed for {target!r}: {exc}") from exc
+    return result
 
-    products = [
-        TessProduct(int(row["sequence_number"]), int(row["target_name"]), str(row["author"]),
-                    float(row["exptime"]), str(row["productFilename"]), str(row["dataURI"]))
-        for row in result.table
-    ]
-    if len({product.tic_id for product in products}) != 1:
+
+def _compatible_products(rows) -> list[TessProduct]:
+    products = []
+    for row in rows:
+        if (str(row["author"]) not in ("SPOC", "TESS-SPOC")
+                or not str(row["target_name"]).isdecimal()
+                or not re.fullmatch(r"[a-zA-Z0-9_.-]+\.fits", str(row["productFilename"]))
+                or not str(row["dataURI"]).startswith(("mast:TESS/", "mast:HLSP/"))):
+            continue
+        products.append(TessProduct(int(row["sequence_number"]), int(row["target_name"]), str(row["author"]),
+                                    float(row["exptime"]), str(row["productFilename"]), str(row["dataURI"])))
+    if len({product.tic_id for product in products}) > 1:
         raise AcquisitionError("Search matched multiple TIC IDs. Specify the intended TIC ID.")
-    return sorted(products, key=lambda p: (
+    return sorted(set(products), key=lambda p: (
         p.author != "SPOC", p.cadence_seconds != 120, p.sector, p.cadence_seconds, p.filename
     ))
+
+
+def search_tess(target: str, cache_dir: Path) -> list[TessProduct]:
+    """List SPOC and TESS-SPOC light-curve products for a target."""
+    result = _light_curves(target, cache_dir, compatible_only=True)
+    match = re.fullmatch(r"(?:TIC\s*)?(\d+)", target.strip(), re.IGNORECASE)
+    rows = (row for row in result.table if match is None or str(row["target_name"]) == str(int(match[1]))) if len(result) else ()
+    products = _compatible_products(rows)
+    if not products:
+        raise AcquisitionError(f"No SPOC or TESS-SPOC products found for {target!r}.")
+    return products
+
+
+def discover_tess(target: str, cache_dir: Path, coordinates, tic_id: int | None = None) -> TessAvailability:
+    """Distinguish TESS coverage from products the acquisition pipeline accepts."""
+    result = _light_curves(f"TIC {tic_id}" if tic_id else target, cache_dir, compatible_only=False)
+    rows = [row for row in result.table if tic_id is None or str(row["target_name"]) == str(tic_id)] if len(result) else []
+    products = _compatible_products(rows)
+    if products:
+        tic_id = products[0].tic_id
+        rows = [row for row in rows if str(row["target_name"]) == str(tic_id)]
+    elif tic_id is None:
+        identifiers = {int(str(row["target_name"])) for row in rows if str(row["target_name"]).isdecimal()}
+        if len(identifiers) == 1:
+            tic_id = identifiers.pop()
+    sectors = {int(row["sequence_number"]) for row in rows if str(row["sequence_number"]).isdecimal()}
+    if not sectors:
+        try:
+            with set_temp_cache(cache_dir):
+                coverage = Tesscut.get_sectors(coordinates=coordinates)
+        except NETWORK_ERRORS as exc:
+            raise MastUnavailable(f"MAST TESSCut coverage lookup failed for {target!r}: {exc}") from exc
+        sectors = {int(row["sector"]) for row in coverage}
+    return TessAvailability(tic_id, tuple(sorted(sectors)), tuple(products))
 
 
 def _read_fits(path: Path, product: TessProduct, target: str) -> RawLightCurve:
@@ -158,7 +212,7 @@ def download_tess(product: TessProduct, target: str, cache_dir: Path) -> RawLigh
                 product.uri, local_path=pending, cache=False, force_on_prem=True, verbose=False,
             )
         except NETWORK_ERRORS as exc:
-            raise AcquisitionError(f"MAST download failed for {product.filename}: {exc}") from exc
+            raise MastUnavailable(f"MAST download failed for {product.filename}: {exc}") from exc
         if status != "COMPLETE":
             raise AcquisitionError(f"MAST download failed for {product.filename}: {message or status}")
         raw = read(pending)
@@ -178,7 +232,7 @@ def acquire_tess(
     logger.info("event=search_complete target=%r sectors=%s", target, sectors)
     product = next((item for item in products if sector in (None, item.sector)), None)
     if product is None:
-        raise AcquisitionError(f"Sector {sector} is unavailable. Available sectors: {sectors}.")
+        raise SectorUnavailable(f"Sector {sector} is unavailable. Available sectors: {sectors}.")
     logger.info("event=product_selected sector=%s author=%s uri=%s",
                 product.sector, product.author, product.uri)
     return download_tess(product, target.strip(), cache_dir / "fits"), sectors

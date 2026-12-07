@@ -29,6 +29,7 @@ dev = ["pytest"]
 notebook = ["ipykernel"]
 gemini = ["google-genai"]
 ml = ["pandas", "shap", "skops", "xgboost"]
+dashboard = ["fastapi>=0.115,<1", "uvicorn>=0.30,<1", "httpx>=0.27,<1"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

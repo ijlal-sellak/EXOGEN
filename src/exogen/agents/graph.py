@@ -5,7 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from time import perf_counter
+from time import perf_counter, sleep
 from typing import Callable, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -27,7 +27,8 @@ class GraphState(TypedDict):
 
 class ResearchGraph:
     def __init__(self, directory: Path, memory: ResearchMemory, provider: Provider | None = None,
-                 executor: Callable | None = None, emit: Callable[[str], None] | None = None):
+                 executor: Callable | None = None, emit: Callable[[str], None] | None = None,
+                 cancelled: Callable[[], bool] | None = None):
         self.workspace = Path.cwd().resolve()
         self.directory = directory.resolve()
         if not self.directory.is_relative_to(self.workspace):
@@ -35,6 +36,7 @@ class ResearchGraph:
         self.memory, self.provider = memory, provider
         self.executor = executor or self._worker
         self.emit = emit or (lambda message: print(message, flush=True))
+        self.cancelled = cancelled or (lambda: False)
         self.started = perf_counter()
         self.previously_elapsed = 0.
 
@@ -91,6 +93,7 @@ class ResearchGraph:
             started = perf_counter()
             failure: dict = {}
             retryable = True
+            retry_after = None
             try:
                 result = self.provider.complete(schema, policy.INSTRUCTIONS, policy.model_context(state, options),
                                                 timeout)
@@ -102,6 +105,7 @@ class ResearchGraph:
             except ProviderError as exc:
                 reason = exc.category
                 retryable = exc.retryable
+                retry_after = exc.retry_after_seconds
                 failure = {"http_status": exc.http_status, "api_status": exc.api_status,
                            "issues": list(exc.issues)}
             except ValidationError as exc:
@@ -116,8 +120,22 @@ class ResearchGraph:
                        retryable=retryable, **failure)
             if not retryable:
                 break
-        self.trace(state, "provider", mode=state.provider, reason=reason, fallback=state.fallback_enabled)
-        if state.fallback_enabled and self.remaining(state) > 0:
+            if (attempt <= state.resource_budget.max_retries and state.llm_calls < state.resource_budget.max_llm_calls
+                    and reason in {"rate_limited", "service_unavailable", "deadline_exceeded", "connection_error"}):
+                delay = max(2 ** attempt, retry_after or 0)
+                if delay > 8 or self.remaining(state) <= delay + min(5, state.resource_budget.provider_timeout):
+                    self.trace(state, "provider", mode=state.provider, outcome="retry_skipped", reason=reason,
+                               retry_after_seconds=retry_after)
+                    break
+                self.trace(state, "provider", mode=state.provider, outcome="retry_wait", reason=reason,
+                           retry_delay_seconds=delay)
+                sleep(delay)
+                if self.cancelled():
+                    raise KeyboardInterrupt
+        fallback = state.fallback_enabled and self.remaining(state) > 0
+        self.trace(state, "provider", mode=state.provider, reason=reason, fallback=fallback,
+                   outcome="fallback" if fallback else "unavailable")
+        if fallback:
             state.fallback_used = True
         elif state.llm_calls >= state.resource_budget.max_llm_calls or self.remaining(state) <= 0:
             state.stopping_reason = "resource_budget_exhausted"
@@ -352,6 +370,8 @@ class ResearchGraph:
         def wrapper(method):
             def run_node(data: GraphState) -> GraphState:
                 current = ResearchState.model_validate(data["research"])
+                if not current.blind_frozen and self.cancelled():
+                    raise KeyboardInterrupt
                 current.next_node = method(current)
                 current.elapsed_seconds = self.elapsed()
                 self.memory.save(current)

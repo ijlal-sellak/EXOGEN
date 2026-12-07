@@ -94,6 +94,40 @@ def test_secondary_presence_and_absence(configuration) -> None:
     assert absent.status == "inconclusive"
 
 
+def test_off_center_secondary_must_repeat_across_orbits(configuration) -> None:
+    series = synthetic()
+    phase = orbital_phase(series.time, PERIOD, EPOCH)
+    displaced = ((phase - .3125 + .5) % 1) - .5
+    eclipse = abs(displaced) < DURATION / (2 * PERIOD)
+    repeated = secondary_eclipse(replace(series, flux=series.flux - .003 * eclipse), candidate(), configuration)
+    assert repeated.measurements["repeatable_secondary"]
+    assert repeated.measurements["strongest"]["phase"] == pytest.approx(.3125, abs=.025)
+    assert not repeated.measurements["planet_screen"]
+
+    single = eclipse & (series.time < PERIOD)
+    artifact = secondary_eclipse(replace(series, flux=series.flux - .03 * single), candidate(), configuration)
+    assert artifact.measurements["exploratory"]["passes_formal_screen"]
+    assert not artifact.measurements["repeatable_secondary"]
+
+
+def test_shallow_repeatable_secondary_keeps_binary_interpretation_open(configuration) -> None:
+    series = synthetic(secondary=.001)
+    result = verify(TrialData(series, series), candidate(), (candidate(PERIOD / 2, .006, 480.),), configuration)
+    secondary = next(tool for tool in result.investigations if tool.identifier == "secondary_eclipse")
+    assert secondary.measurements["repeatable_secondary"]
+    assert secondary.status == "inconclusive"
+    assert result.assessment == "inconclusive"
+
+
+def test_resolved_triangle_blocks_planet_like_shape(configuration) -> None:
+    series = synthetic()
+    phase = abs(orbital_phase(series.time, PERIOD, EPOCH)) * PERIOD
+    triangle = np.maximum(1 - 2 * phase / DURATION, 0)
+    flux = series.flux + .012 * (phase < DURATION / 2) - .022 * triangle
+    result = transit_consistency(replace(series, flux=flux), candidate(), configuration)
+    assert result.measurements["shape_profile"] == "pointed"
+
+
 def test_consistency_keeps_event_indices_across_gaps(configuration) -> None:
     result = transit_consistency(synthetic(gaps=True), candidate(), configuration)
     events = {r["index"]: r for r in result.measurements["events"]}
@@ -168,6 +202,11 @@ def test_synthetic_assessments(scenario, sec, expected, configuration) -> None:
     if scenario == "binary":
         h2 = next(h for h in result.hypotheses if h.hypothesis == "H2")
         assert set(h2.supporting_evidence) == {"odd_even", "secondary_eclipse"}
+    if scenario == "planet":
+        parity = next(r for r in result.investigations if r.identifier == "odd_even")
+        h2 = next(h for h in result.hypotheses if h.hypothesis == "H2")
+        assert parity.status == "contradicts"
+        assert "odd_even" not in h2.contradictory_evidence
 
 
 def test_conflicting_investigations_are_visible(configuration) -> None:

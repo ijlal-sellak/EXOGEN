@@ -1,0 +1,6 @@
+{
+  "name": "exogen-observatory", "private": true, "type": "module", "version": "0.1.0",
+  "scripts": {"dev":"vite","build":"tsc --noEmit && vite build","typecheck":"tsc --noEmit","lint":"eslint src","test":"vitest run","test:browser":"playwright test"},
+  "dependencies": {"react":"^19.1.0","react-dom":"^19.1.0","react-router-dom":"^7.6.0","lucide-react":"^0.511.0","framer-motion":"^12.12.0","aladin-lite":"^3.7.0","three":"^0.176.0","@react-three/fiber":"^9.1.0","@react-three/drei":"^10.0.0","plotly.js-dist-min":"^3.0.0"},
+  "devDependencies": {"vite":"^6.3.0","@vitejs/plugin-react":"^4.4.0","tailwindcss":"^4.1.0","@tailwindcss/vite":"^4.1.0","typescript":"~5.8.3","eslint":"^9.26.0","typescript-eslint":"^8.32.0","@types/react":"^19.1.0","@types/react-dom":"^19.1.0","@types/node":"^22.15.0","vitest":"^3.1.0","@playwright/test":"^1.52.0"}
+}

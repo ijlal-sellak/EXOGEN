@@ -3,6 +3,10 @@
 __pycache__/
 *.pyc
 .pytest_cache/
+node_modules/
+app/observatory/dist/
+app/observatory/test-results/
+app/observatory/playwright-report/
 .ipynb_checkpoints/
 data/raw/
 data/processed/

@@ -18,7 +18,8 @@ TOPICS = {
     "coverage": ("transit_consistency", "robustness"),
     "robust": ("robustness", "noise_analysis"),
 }
-CORE = {"transit_consistency", "odd_even", "secondary_eclipse", "noise_analysis", "robustness", "harmonics"}
+CORE = {"transit_consistency", "odd_even", "secondary_eclipse", "noise_analysis", "robustness", "harmonics",
+        "stellar_variability"}
 CLAIM = re.compile(r"\b(confirm(?:ed|s|ation)?|discover(?:ed|y|s)?|validated planet)\b", re.I)
 NUMERAL = re.compile(r"(?<![\w])\d")
 ML_TOOL = "ml_candidate_assessment"
@@ -55,7 +56,7 @@ def required(state: ResearchState) -> set[str]:
 
 def sufficient(state: ResearchState) -> bool:
     return (state.provisional_assessment in ("planet_like_candidate", "suspected_false_positive")
-            and all((row := completed(state, tool)) is not None and row.status != "insufficient_data"
+            and all((row := completed(state, tool)) is not None and row.status not in {"insufficient_data", "error"}
                     for tool in required(state)))
 
 

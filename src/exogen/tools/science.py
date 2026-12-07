@@ -61,6 +61,7 @@ def _stored(state: ResearchState, name: str) -> Investigation | None:
 
 
 def _detection(state: ResearchState, artifacts: dict[str, str], directory: Path) -> ToolResult:
+    products = {}
     if "source_detection" in state.initial_files and directory.name != "independent":
         _, candidate, alternatives, source = load_inputs(
             Path(artifacts["csv"]), Path(artifacts["quality"]),
@@ -72,6 +73,9 @@ def _detection(state: ResearchState, artifacts: dict[str, str], directory: Path)
     else:
         series = load_detection_series(Path(artifacts["csv"]), Path(artifacts["quality"]))
         result = detect_transits(series, SearchConfig())
+        periodogram = directory / "bls_periodogram.npz"
+        np.savez_compressed(periodogram, periods_days=result.periods, power=result.power)
+        products["bls_periodogram"] = str(periodogram)
         candidate = result.best
         alternatives = tuple(c for c in result.candidates if c != candidate)
         uncertainty = result.uncertainty.model_dump(mode="json", exclude={"samples_days"})
@@ -91,7 +95,7 @@ def _detection(state: ResearchState, artifacts: dict[str, str], directory: Path)
         units={"period_days": "days", "depth_ppm": "ppm", "duration_hours": "hours",
                "period_interval_95_days": "days"},
         uncertainty="Bootstrapped period interval conditional on the selected peak, when available.",
-        artifacts={"blind_detection": save(directory / "blind_detection.json", allowed)},
+        artifacts={**products, "blind_detection": save(directory / "blind_detection.json", allowed)},
         interpretation="A screened periodic dip was found." if candidate else "No candidate passed screening.",
     )
 
@@ -110,12 +114,13 @@ def _compact(investigation: Investigation) -> tuple[dict, dict]:
     if investigation.identifier == "harmonics":
         return {k: m.get(k) for k in ("duplicate_count", "primary_rank", "viable_harmonics")}, {}
     keys, units = {
-        "secondary_eclipse": (("targeted", "exploratory", "comparable_to_primary"),
+        "secondary_eclipse": (("targeted", "exploratory", "comparable_to_primary", "repeatable_secondary",
+                               "planet_screen", "phase_coverage_fraction"),
                               {f"{family}.{field}": unit for family in ("targeted", "exploratory")
                                for field, unit in (("phase", "cycles"), ("duration_hours", "hours"),
                                                    ("depth", "fraction"), ("error", "fraction"))}),
         "transit_consistency": (("predicted", "measured_dips", "missing", "partial",
-                                 "median_depth", "depth_mad", "timing_rms_minutes"),
+                                 "median_depth", "depth_mad", "timing_rms_minutes", "shape_profile", "shape_counts"),
                                 {"median_depth": "fraction", "depth_mad": "fraction",
                                  "timing_rms_minutes": "minutes"}),
         "stellar_variability": (("dominant_period_days", "sinusoidal_semiamplitude", "orbit_related"),
@@ -151,7 +156,8 @@ def run_science(state: ResearchState, directory: Path, name: str) -> ToolResult:
                               target_identifier=metadata.tic_id, sector=metadata.sector, sectors=sectors,
                               measurements={"samples": series.time.size, "source": metadata.product_uri},
                               interpretation="Validated the supplied public TESS observation product.")
-        raw, sectors = acquire_tess(state.target, cache, state.sector)
+        acquisition_target = f"TIC {state.target_identifier}" if state.target_identifier else state.target
+        raw, sectors = acquire_tess(acquisition_target, cache, state.sector)
         arrays = directory / "raw.npz"
         np.savez(arrays, time=raw.time, flux=raw.flux, flux_error=raw.flux_error, quality=raw.quality)
         return ToolResult(artifacts={"raw_arrays": str(arrays), "raw_metadata": save(

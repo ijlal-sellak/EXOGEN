@@ -33,6 +33,8 @@ def write_report(state: ResearchState, directory: Path) -> dict[str, str]:
         "blind_assessment": state.final_assessment, "blind_frozen": state.blind_frozen,
         "stopping_reason": state.stopping_reason, "elapsed_seconds": state.elapsed_seconds,
         "provider": state.provider, "model": state.model, "fallback_used": state.fallback_used,
+        "provider_events": [row for row in state.decision_history
+                            if row.get("event") == "provider" and row.get("outcome") != "accepted"],
         "llm_calls": state.llm_calls, "tool_calls": state.tool_calls,
         "resource_budget": state.resource_budget.model_dump(mode="json"),
         "executed_tools": state.executed_tools, "initial_plan": state.plan_revisions[0].model_dump(mode="json")

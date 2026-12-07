@@ -5,6 +5,7 @@ from time import perf_counter
 from astropy.timeseries import LombScargle
 import numpy as np
 from scipy.special import ndtr
+from scipy.stats import t as student_t
 
 from exogen.astronomy.detection_models import Candidate, DetectionSeries
 from exogen.astronomy.transit_detection import orbital_phase
@@ -22,6 +23,8 @@ def secondary_eclipse(series: DetectionSeries, candidate: Candidate,
     primary_width = candidate.duration_hours / (24 * candidate.period_days)
     usable = ~primary_mask(series, candidate, 1.3)
     widths = primary_width * np.array([.75, 1., 1.25])
+    cycle = (series.time - candidate.epoch_offset_days) / candidate.period_days
+    cadence_phase = series.metadata.cadence_seconds / (86400 * candidate.period_days)
 
     def fit(center: float, width: float) -> dict | None:
         if min(center, 1 - center) < .65 * primary_width + width / 2:
@@ -35,12 +38,36 @@ def secondary_eclipse(series: DetectionSeries, candidate: Candidate,
         depth = measure_depth(series.flux, series.flux_error, inside, outside, config.minimum_points)
         if depth is None:
             return None
+        local = []
+        for index in range(int(np.ceil(cycle[0] - center)), int(np.floor(cycle[-1] - center)) + 1):
+            midpoint = index + center
+            span = min(1.75 * width, .49)
+            start, end = cycle.searchsorted([midpoint - span, midpoint + span])
+            region = slice(start, end)
+            delta = cycle[region] - midpoint
+            event_inside = usable[region] & (abs(delta) < width / 2)
+            event_outside = usable[region] & (abs(delta) >= .75 * width)
+            if (event_inside.sum() * cadence_phase / width < config.event_min_coverage
+                    or min(np.count_nonzero(event_outside & (delta < 0)),
+                           np.count_nonzero(event_outside & (delta > 0))) < config.minimum_points):
+                continue
+            event = measure_depth(series.flux[region], series.flux_error[region],
+                                  event_inside, event_outside, config.minimum_points)
+            if event is not None:
+                local.append(event)
+        count = len(local)
+        local_depth = local_error = event_p = None
+        if count >= 3:
+            depths = np.array([item.value for item in local])
+            local_depth = float(depths.mean())
+            local_error = max(float(depths.std(ddof=1) / np.sqrt(count)),
+                              float(np.linalg.norm([item.error for item in local]) / count))
+            event_p = float(student_t.sf(local_depth / local_error, count - 1))
         return {"phase": float(center), "depth": depth.value, "error": depth.error,
                 "formal_snr": depth.snr, "duration_hours": float(width * candidate.period_days * 24),
-                "in_box_points": int(inside.sum()),
-                "observed_events": int(np.unique(np.rint(
-                    (series.time[inside] - candidate.epoch_offset_days) / candidate.period_days - center
-                )).size)}
+                "in_box_points": int(inside.sum()), "observed_events": count,
+                "event_depths": [item.value for item in local], "event_depth": local_depth,
+                "event_error": local_error, "event_p": event_p}
 
     targeted = [x for width in widths if (x := fit(.5, width)) is not None]
     scanned = [x for phase_center in np.arange(config.secondary_phase_steps) / config.secondary_phase_steps
@@ -49,31 +76,52 @@ def secondary_eclipse(series: DetectionSeries, candidate: Candidate,
     def summarize(trials: list[dict]) -> dict | None:
         if not trials:
             return None
-        best = max(trials, key=lambda trial: trial["formal_snr"]).copy()
+        for trial in trials:
+            p = trial["event_p"]
+            trial["adjusted_event_p"] = min(1., 2 * len(trials) * p) if p is not None else None
+            trial["repeatable"] = bool(trial["adjusted_event_p"] is not None
+                                       and trial["adjusted_event_p"] < config.secondary_alpha
+                                       and sum(d > 0 for d in trial["event_depths"]) > .75 * trial["observed_events"])
+        confirmed = [trial for trial in trials if trial["repeatable"]]
+        best = (min(confirmed, key=lambda trial: trial["adjusted_event_p"]) if confirmed
+                else max(trials, key=lambda trial: trial["formal_snr"])).copy()
         best["trials"] = len(trials)
         best["adjusted_white_noise_p"] = min(1., float(2 * len(trials) * ndtr(-best["formal_snr"])))
-        best["passes_formal_screen"] = bool(best["adjusted_white_noise_p"] < config.secondary_alpha
-                                            and best["observed_events"] >= 3)
+        best["passes_formal_screen"] = best["adjusted_white_noise_p"] < config.secondary_alpha
         return best
 
     fixed, best = summarize(targeted), summarize(scanned)
-    significant = [x for x in (fixed, best) if x and x["passes_formal_screen"]]
-    strongest = max(significant, key=lambda x: x["formal_snr"], default=None)
-    comparable = bool(strongest and strongest["depth"] >= .3 * max(candidate.depth_fraction, 1e-12))
+    significant = [x for x in (fixed, best) if x and x["repeatable"]]
+    strongest = min(significant, key=lambda x: x["adjusted_event_p"], default=None)
+    comparable = any(x["repeatable"] and x["event_depth"] - 2 * x["event_error"] >= .3 * candidate.depth_fraction
+                     for x in (*targeted, *scanned))
+    testable = {trial["phase"] for trial in scanned if trial["observed_events"] >= 3}
+    geometrically_clear = sum(min(i, config.secondary_phase_steps - i) / config.secondary_phase_steps
+                              >= 1.025 * primary_width for i in range(config.secondary_phase_steps))
+    phase_coverage = len(testable) / max(1, geometrically_clear)
+    adequate_coverage = phase_coverage >= config.event_min_coverage and any(
+        trial["observed_events"] >= 3 for trial in targeted)
+    unresolved_deep = any(trial["depth"] >= .3 * candidate.depth_fraction and
+                          2 * len(scanned) * ndtr(-trial["formal_snr"]) < config.secondary_alpha
+                          for trial in scanned)
+    planet_screen = adequate_coverage and strongest is None and not unresolved_deep
     status = "supports" if comparable else ("inconclusive" if scanned or targeted else "insufficient_data")
-    interpretation = ("A formal secondary dip has a substantial depth relative to the primary."
-                      if comparable else "A shallow formal dip is compatible with an occultation or residual structure."
-                      if strongest else "No secondary passed the formal multi-trial screen.")
+    interpretation = ("A repeatable secondary has substantial depth relative to the primary."
+                      if comparable else "A repeatable shallow dip leaves occultation, blending and eclipsing interpretations open."
+                      if strongest else "No repeatable secondary passed the event-level multi-trial screen."
+                      if planet_screen else "Phase coverage or a substantial unresolved dip limits the secondary constraint.")
     return outcome("secondary_eclipse", "H2", started,
                    "Three box durations at phase 0.5 and across phase with two-sided local baselines.",
                    {"alpha": config.secondary_alpha, "phase_grid": config.secondary_phase_steps,
                     "comparable_depth_fraction": .3},
                    {"targeted": fixed, "exploratory": best, "strongest": strongest,
-                    "comparable_to_primary": comparable, "phase_trials": scanned},
+                    "comparable_to_primary": comparable, "repeatable_secondary": strongest is not None,
+                    "phase_coverage_fraction": phase_coverage, "planet_screen": planet_screen, "phase_trials": scanned},
                    interpretation, status,
                    ("Phase 0.5 is the circular-orbit timing expectation; the scan permits other phases.",
                     "Planetary occultations, orbital modulation and correlated systematics can make dips."),
-                   "Formal one-sided Gaussian tails with Bonferroni trial counts; red noise is unmodeled.")
+                   "Event-level t tails use the larger of event scatter and propagated error, with Bonferroni correction. "
+                   "Coherent systematics across events remain possible.")
 
 
 def out_of_eclipse(series: DetectionSeries, candidate: Candidate,

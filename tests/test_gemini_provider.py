@@ -75,6 +75,23 @@ def test_api_deadline_details_are_safe(monkeypatch):
     assert "synthetic-key" not in str(caught.value)
 
 
+@pytest.mark.parametrize("code,status,category,retryable", [
+    (429, "RESOURCE_EXHAUSTED", "rate_limited", True),
+    (503, "UNAVAILABLE", "service_unavailable", True),
+    (404, "NOT_FOUND", "model_or_endpoint_not_found", False),
+])
+def test_provider_distinguishes_service_errors_and_retry_after(monkeypatch, code, status, category, retryable):
+    genai = pytest.importorskip("google.genai")
+    response = SimpleNamespace(headers={"Retry-After": "4", "Authorization": "hidden"})
+    _mock_sdk(monkeypatch, error=genai.errors.APIError(code, {"error": {"status": status}}, response))
+    with pytest.raises(ProviderError) as caught:
+        GeminiProvider("gemini-4-hydrogen", SecretStr("synthetic-key")).complete(Plan, "Plan.", {}, 30)
+    assert caught.value.category == category
+    assert caught.value.retryable is retryable
+    assert caught.value.retry_after_seconds == 4
+    assert "hidden" not in str(caught.value)
+
+
 @pytest.mark.parametrize("response,category", [(None, "empty_response"), ("{}", "response_validation")])
 def test_empty_and_invalid_output_have_distinct_diagnostics(monkeypatch, response, category):
     _mock_sdk(monkeypatch, response)

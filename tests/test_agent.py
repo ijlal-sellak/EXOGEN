@@ -44,6 +44,23 @@ def _session(tmp_path, **kwargs):
     return state, memory
 
 
+@pytest.mark.parametrize("retry_after, delays, fallback", [(3, [3], False), (90, [], True)])
+def test_rate_limit_respects_retry_after_or_falls_back(tmp_path, monkeypatch, retry_after, delays, fallback):
+    from exogen.agents.schemas import Plan
+
+    slept = []
+    monkeypatch.setattr("exogen.agents.graph.sleep", slept.append)
+    state, memory = _session(tmp_path, provider="mock", fallback_enabled=True)
+    provider = MockProvider([ProviderError("Rate limited.", category="rate_limited", http_status=429,
+                                          retry_after_seconds=retry_after), _plan()])
+    research = ResearchGraph(tmp_path, memory, provider)
+    result = research._ask(state, Plan, ["odd_even", "transit_consistency"], lambda _: None)
+    assert slept == delays
+    assert state.fallback_used is fallback
+    assert (result is None) is fallback
+    assert state.llm_calls == (1 if fallback else 2)
+
+
 def _executor(directory, scenario="planet", *, fail=None, extra=None):
     series = synthetic(scenario, secondary=.006 if scenario == "binary" else 0.)
     best, alternate = candidate(), candidate(1.3 / 2, .006, 480)

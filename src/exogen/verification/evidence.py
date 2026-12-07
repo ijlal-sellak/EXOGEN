@@ -32,9 +32,14 @@ def evaluate(investigations: tuple[Investigation, ...]) -> tuple[
     for key, (title, missing, follow_up) in HYPOTHESES.items():
         relevant = [r for r in investigations if r.hypothesis == key]
         supporting = tuple(r.identifier for r in relevant if r.status == "supports")
-        contradictory = tuple(r.identifier for r in relevant if r.status == "contradicts")
+        # Agreement between consecutive primaries only constrains the alternating-depth case.
+        contradictory = tuple(r.identifier for r in relevant
+                              if r.status == "contradicts" and r.identifier != "odd_even")
         unresolved = tuple(f"{r.identifier}: {r.status}" for r in relevant
                            if r.status in ("insufficient_data", "error", "inconclusive"))
+        if any(r.identifier == "odd_even" and r.status == "contradicts" for r in relevant):
+            unresolved += ("Comparable primary depths leave unequal primary and secondary eclipses "
+                           "at the selected period possible.",)
         evaluations.append(HypothesisEvaluation(
             hypothesis=key, title=title, supporting_evidence=supporting,
             contradictory_evidence=contradictory, missing_evidence=(*missing, *unresolved),
@@ -52,15 +57,22 @@ def evaluate(investigations: tuple[Investigation, ...]) -> tuple[
     harmonic_issue = is_status("harmonics", "supports")
     robust = is_status("robustness", "contradicts")
     parity_clean = is_status("odd_even", "contradicts")
-    if alternate_parity and (comparable_secondary or harmonic_issue):
+    secondary_screen = is_status("secondary_eclipse", "inconclusive") and (
+        by_tool["secondary_eclipse"].measurements.get("planet_screen") is True)
+    flat_bottom = repeatable and (
+        by_tool["transit_consistency"].measurements.get("shape_profile") == "flat_bottom")
+    pointed = repeatable and by_tool["transit_consistency"].measurements.get("shape_profile") == "pointed"
+    if (alternate_parity and (comparable_secondary or harmonic_issue)
+            or comparable_secondary and pointed):
         assessment, reasons = "suspected_false_positive", (
-            "Resolved alternating primary depths are corroborated by a substantial secondary or harmonic residual.",
+            "A substantial repeatable secondary, resolved primary alternation or a harmonic residual "
+            "has corroborating eclipse evidence.",
         )
-    elif (repeatable and robust and parity_clean and is_status("secondary_eclipse", "inconclusive")
-          and is_status("harmonics", "contradicts") and not is_status("stellar_variability", "supports")):
+    elif (flat_bottom and robust and parity_clean and secondary_screen and is_status("harmonics", "contradicts")
+          and (is_status("stellar_variability", "inconclusive") or is_status("stellar_variability", "contradicts"))):
         assessment, reasons = "planet_like_candidate", (
             "Repeated covered dips had comparable local depths and survived the perturbation screen.",
-            "Primary parity showed no large alternation and no substantial competing eclipse or harmonic remained.",
+            "Multiple events have a resolved flat bottom and the secondary and harmonic screens were usable.",
         )
     elif not repeatable and ("transit_consistency" not in by_tool or
             is_status("transit_consistency", "insufficient_data") or
@@ -69,8 +81,11 @@ def evaluate(investigations: tuple[Investigation, ...]) -> tuple[
             "Too few independently resolved transit events for a planet-like assessment.",
         )
     else:
+        secondary = by_tool.get("secondary_eclipse")
         assessment, reasons = "inconclusive", (
-            "Current evidence is mixed or the required corroborating diagnostics were unavailable.",
+            "A repeatable secondary leaves occultation and eclipsing interpretations unresolved."
+            if secondary and secondary.measurements.get("repeatable_secondary")
+            else "Current evidence is mixed or the required discriminating diagnostics were unavailable.",
         )
     return assessment, tuple(evaluations), reasons
 

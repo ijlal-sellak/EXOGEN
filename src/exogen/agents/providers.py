@@ -19,13 +19,14 @@ class ProviderError(RuntimeError):
 
     def __init__(self, message: str, *, category: str = "provider_error", retryable: bool = True,
                  http_status: int | None = None, api_status: str | None = None,
-                 issues: tuple[str, ...] = ()):
+                 issues: tuple[str, ...] = (), retry_after_seconds: int | None = None):
         super().__init__(message)
         self.category = category
         self.retryable = retryable
         self.http_status = http_status
         self.api_status = api_status
         self.issues = issues
+        self.retry_after_seconds = retry_after_seconds
 
 
 def validation_issues(error: ValidationError) -> tuple[str, ...]:
@@ -106,9 +107,14 @@ class GeminiProvider:
             code = exc.code if isinstance(exc.code, int) else None
             status = exc.status if isinstance(exc.status, str) and re.fullmatch(r"[A-Z_]{1,40}", exc.status) else None
             category = ("deadline_exceeded" if code in (408, 504) or status == "DEADLINE_EXCEEDED"
-                        else "rate_limited" if code == 429 else "api_error")
+                        else {401: "authentication_failed", 403: "access_denied", 404: "model_or_endpoint_not_found",
+                              429: "rate_limited", 502: "service_unavailable", 503: "service_unavailable"}
+                        .get(code, "api_error"))
+            header = getattr(exc.response, "headers", {}).get("Retry-After", "")
+            retry_after = int(header) if re.fullmatch(r"[0-9]{1,9}", header) else None
             raise ProviderError("Gemini API request failed.", category=category, http_status=code,
-                                api_status=status, retryable=code in (408, 429, 500, 502, 503, 504)) from None
+                                api_status=status, retryable=code in (408, 429, 500, 502, 503, 504),
+                                retry_after_seconds=retry_after) from None
         except Exception as exc:
             name = type(exc).__name__
             category = ("deadline_exceeded" if "Timeout" in name else
